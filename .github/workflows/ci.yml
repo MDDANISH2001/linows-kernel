@@ -1,0 +1,36 @@
+name: Track B CI
+
+# Independent of customOS's CI per ADR-0006 — no shared jobs, no shared cache keys,
+# no shared runner image assumptions.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain + UEFI target
+        run: |
+          rustup show active-toolchain || rustup toolchain install --profile minimal
+          rustup component add rustfmt clippy
+          rustup target add x86_64-unknown-uefi
+
+      - name: cargo xtask check (fmt, clippy, build)
+        run: cargo xtask check
+
+      - name: Install QEMU, OVMF, mtools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf mtools
+
+      - name: Boot toolchain smoke test under QEMU (headless)
+        run: cargo xtask qemu
+
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+
+      - name: License + advisory scan
+        run: cargo xtask deny

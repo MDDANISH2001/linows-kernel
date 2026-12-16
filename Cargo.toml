@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "xtask",
+    "toolchain-smoketest",
+    "boot-info",
+    "boot",
+    "kernel",
+]
+
+[workspace.package]
+edition = "2021"
+license = "AGPL-3.0-or-later"
+
+# CORRECTION (M1, 2026-12-14): the note this comment used to carry — "the real
+# kernel will need a bespoke x86_64-unknown-none target spec plus nightly
+# -Z build-std" — was wrong, verified live rather than left as an assumption:
+# `x86_64-unknown-none` is a built-in, stable Tier-2 target shipping prebuilt
+# `core`/`alloc` via plain `rustup target add x86_64-unknown-none` on the
+# pinned stable toolchain below. No custom target JSON, no nightly, no
+# `build-std` needed. `kernel/` uses it directly.
+
+# panic=abort is required for toolchain-smoketest (#![no_std], no unwinding support)
+# and harmless for xtask; profiles must live at the workspace root, not a member crate.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

@@ -1,0 +1,31 @@
+[alias]
+xtask = "run --package xtask --"
+
+# No [build] target override here: xtask itself must build for the host, not UEFI
+# or the kernel's bare-metal target. toolchain-smoketest/boot target
+# x86_64-unknown-uefi and kernel targets x86_64-unknown-none, each selected
+# explicitly per invocation in xtask/src/main.rs — never a workspace-wide default.
+
+[target.x86_64-unknown-none]
+# kernel/linker.ld fixes the kernel's load address and entry symbol (see that
+# file for why 1 MiB). `-nostartfiles`/`-nodefaultlibs` aren't needed here the
+# way they would be with a `cc` linker driver — `x86_64-unknown-none` already
+# defaults to `rust-lld` with no C runtime assumptions, so the only thing this
+# target needs told is which linker script to use.
+#
+# `relocation-model=static` is required, not optional, found live: this
+# target's default produced a PIE (`readelf -h` showed `Type: DYN`) with a
+# `.rela.dyn` of 21 `R_X86_64_RELATIVE` entries. Our loader is a from-scratch,
+# intentionally minimal ELF loader for M1 (see boot/src/elf.rs) that only
+# copies PT_LOAD segment bytes to their linked addresses — it does not parse
+# or apply ELF relocations, and adding that is out of scope for this
+# milestone. Without this flag, any reference the compiler chooses to route
+# through the GOT (empirically: a cross-crate call, here the implicit
+# divide-by-zero check's call into `core::panicking::panic`) reads an
+# unrelocated, pre-fixup slot and jumps to garbage — this is exactly what
+# caused a reproducible page fault at a fixed address, independent of any of
+# our own data, the first time this milestone's kernel ran under QEMU.
+# `relocation-model=static` makes the linker resolve every reference at
+# link time instead, producing a true static (non-PIE, no `.rela.dyn`)
+# executable that a byte-copying loader can run as-is.
+rustflags = ["-C", "link-arg=-Tkernel/linker.ld", "-C", "relocation-model=static"]

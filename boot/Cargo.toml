@@ -1,0 +1,21 @@
+[package]
+name = "boot"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = """
+Linows OS Track B UEFI loader — M1 "first real kernel entry" milestone. A UEFI
+application (not a general-purpose bootloader toolkit) whose only job is: locate
+and load the separate `kernel` ELF image from the ESP, build a BootInfo, call
+ExitBootServices, and jump to the kernel's entry point. Hand-rolls its own minimal
+UEFI protocol bindings (see src/efi.rs) rather than depending on an external
+bindings crate — see PROJECT-READINESS-REVIEW.md / the M1 report for why.
+"""
+
+[dependencies]
+boot-info = { path = "../boot-info" }
+
+[[bin]]
+name = "boot"
+path = "src/main.rs"

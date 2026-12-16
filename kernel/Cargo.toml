@@ -1,0 +1,21 @@
+[package]
+name = "kernel"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = """
+Linows OS Track B kernel image proper — a freestanding x86_64 ELF binary, loaded
+and handed off to by the `boot` UEFI loader. First real milestone: reach
+`kernel_main`, receive a valid `BootInfo`, and report success over serial. Explicit
+non-goals this milestone: no paging/page tables of its own (runs under the
+firmware's existing identity-mapped tables), no heap allocator, no scheduler, no
+interrupt/exception handling (IDT), no drivers beyond raw serial port I/O.
+"""
+
+[dependencies]
+boot-info = { path = "../boot-info" }
+
+[[bin]]
+name = "kernel"
+path = "src/main.rs"

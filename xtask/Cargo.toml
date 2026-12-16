@@ -1,0 +1,7 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Build-orchestration crate for Track B (customos-kernel). Independent of customOS/xtask per ADR-0006. Invoke via `cargo xtask <command>`."

@@ -1,0 +1,18 @@
+[package]
+name = "toolchain-smoketest"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = """
+M0 toolchain-verification binary for Track B. NOT the kernel (see M5 in
+docs/architecture, which lives upstream in docs/08-implementation-roadmap.md of
+the customOS repo). This exists only to prove rustc-for-UEFI + QEMU + OVMF + GDB
+work end to end on this machine, with zero kernel functionality: no scheduler, no
+paging setup, no IPC, no drivers beyond raw serial/debug-exit port I/O. Delete this
+crate once M5 produces a real kernel skeleton.
+"""
+
+[[bin]]
+name = "toolchain-smoketest"
+path = "src/main.rs"

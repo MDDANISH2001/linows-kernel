@@ -1,0 +1,18 @@
+[package]
+name = "boot-info"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = """
+ABI contract between the UEFI loader (`boot`) and the kernel (`kernel`): the BootInfo
+structure the loader constructs and the kernel receives as its sole entry argument.
+#![no_std], zero dependencies, deliberately a separate crate from both — the loader
+writes this layout and the kernel reads it as two independently compiled binaries, so
+it lives once, shared, instead of being hand-duplicated in both places and risking
+silent drift between them.
+"""
+
+[lib]
+name = "boot_info"
+path = "src/lib.rs"
