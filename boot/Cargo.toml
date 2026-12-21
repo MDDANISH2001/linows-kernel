@@ -14,7 +14,7 @@ bindings crate — see PROJECT-READINESS-REVIEW.md / the M1 report for why.
 """
 
 [dependencies]
-boot-info = { path = "../boot-info" }
+boot-info = { path = "../boot-info", version = "0.1.0" }
 
 [[bin]]
 name = "boot"

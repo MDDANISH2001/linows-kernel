@@ -14,7 +14,7 @@ interrupt/exception handling (IDT), no drivers beyond raw serial port I/O.
 """
 
 [dependencies]
-boot-info = { path = "../boot-info" }
+boot-info = { path = "../boot-info", version = "0.1.0" }
 
 [[bin]]
 name = "kernel"
