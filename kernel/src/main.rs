@@ -8,16 +8,26 @@
 //! `ExitBootServices`, and jumped here with that `BootInfo` pointer in the first
 //! argument register.
 //!
-//! Scope deliberately stops at "prove the handoff worked": no paging of our own,
-//! no heap, no scheduler, no IDT/interrupt handling, no drivers beyond the same
-//! raw serial port I/O `toolchain-smoketest` used. Any exception (divide-by-zero,
-//! page fault, ...) will triple-fault and reset the VM, because there is no IDT
-//! installed yet — an accepted, explicit limitation of this milestone, not an
-//! oversight (see the M1 report for what the next milestone needs to add).
+//! Scope deliberately stops at "prove the handoff worked" (M1) plus, as of M2,
+//! a kernel-owned GDT/IDT with real CPU exception handling — no paging of our
+//! own, no heap, no scheduler, no drivers beyond the same raw serial port I/O
+//! `toolchain-smoketest` used, and no device-interrupt (PIC/APIC) routing.
+//! M1's "any exception will triple-fault and reset the VM" limitation no
+//! longer holds: `gdt::init`/`idt::init` give the kernel its own GDT, TSS
+//! (with a dedicated IST1 stack for #DF), and IDT, so a CPU exception now
+//! produces a diagnosable serial report and a controlled QEMU exit instead —
+//! see `docs/decisions/0002-gdt-idt-design.md` and `gdt.rs`/`idt.rs`.
 #![no_std]
 #![no_main]
 
-use boot_info::{BootInfo, BOOT_INFO_MAGIC};
+mod gdt;
+mod idt;
+#[cfg(feature = "exception-selftest")]
+mod selftest;
+
+use boot_info::BootInfo;
+#[cfg(not(feature = "exception-selftest"))]
+use boot_info::BOOT_INFO_MAGIC;
 use core::arch::asm;
 use core::panic::PanicInfo;
 
@@ -27,6 +37,11 @@ const DEBUG_EXIT_PORT: u16 = 0xF4;
 // alone says which binary actually produced it.
 const EXIT_SUCCESS: u32 = 0x20;
 const EXIT_FAILURE: u32 = 0x21;
+// M2: "kernel exited due to an unhandled CPU exception" — distinct from
+// EXIT_FAILURE (M1's "reached kernel_main but failed its own BootInfo
+// checks") so a QEMU run's exit code alone still says which of the two
+// actually happened.
+const EXIT_EXCEPTION: u32 = 0x23;
 
 unsafe fn outb(port: u16, val: u8) {
     asm!("out dx, al", in("dx") port, in("al") val, options(nomem, nostack, preserves_flags));
@@ -63,6 +78,32 @@ unsafe fn serial_write_u64(mut n: u64) {
         i -= 1;
         buf[i] = b'0' + (n % 10) as u8;
         n /= 10;
+    }
+    for &b in &buf[i..] {
+        outb(COM1, b);
+    }
+}
+
+/// Mirrors `boot/src/main.rs`'s `serial_write_hex` — that one doesn't exist
+/// here yet, only the decimal writer above did, and the exception dispatcher
+/// (`idt.rs`) needs hex for register/address dumps.
+unsafe fn serial_write_hex(mut n: u64) {
+    serial_write_str("0x");
+    if n == 0 {
+        outb(COM1, b'0');
+        return;
+    }
+    let mut buf = [0u8; 16];
+    let mut i = buf.len();
+    while n > 0 {
+        i -= 1;
+        let digit = (n & 0xF) as u8;
+        buf[i] = if digit < 10 {
+            b'0' + digit
+        } else {
+            b'a' + (digit - 10)
+        };
+        n >>= 4;
     }
     for &b in &buf[i..] {
         outb(COM1, b);
@@ -124,28 +165,56 @@ pub unsafe extern "sysv64" fn kernel_main(boot_info_ptr: *const BootInfo) -> ! {
 
         serial_init();
 
-        if boot_info_ptr.is_null() {
-            serial_write_str("Linows OS kernel: FATAL - null BootInfo pointer from loader\r\n");
-            qemu_exit(EXIT_FAILURE);
+        // M2: the kernel now owns its GDT/IDT instead of running under
+        // whatever firmware left active. GDT first — the IDT's gate
+        // descriptors reference a code selector from it, and the #DF gate's
+        // IST index is only meaningful once the TSS supplying that stack
+        // address is loaded. Still no `sti`: CPU exceptions are synchronous
+        // and fire regardless of IF, so interrupts stay masked exactly as
+        // M1 left them — there is still no device-interrupt handling.
+        gdt::init();
+        idt::init();
+        serial_write_str("Linows OS kernel: GDT/IDT installed\r\n");
+
+        // Deliberately trigger a matrix of exceptions and verify the
+        // dispatcher above actually fires the vector each one expects,
+        // instead of (not in addition to) the normal BootInfo-driven success
+        // path below — see `selftest.rs`. The two paths are mutually
+        // exclusive `#[cfg]` blocks, not an ordinary `if`/`else`, specifically
+        // so the BootInfo path isn't compiled as unreachable dead code behind
+        // `selftest::run()` (which never returns) when this feature is on —
+        // `boot_info_ptr` is otherwise unused in that build too.
+        #[cfg(feature = "exception-selftest")]
+        {
+            let _ = boot_info_ptr;
+            selftest::run();
         }
 
-        let boot_info = &*boot_info_ptr;
-        if boot_info.magic != BOOT_INFO_MAGIC {
-            serial_write_str(
-                "Linows OS kernel: FATAL - BootInfo magic mismatch (loader/kernel ABI drift?)\r\n",
-            );
-            qemu_exit(EXIT_FAILURE);
+        #[cfg(not(feature = "exception-selftest"))]
+        {
+            if boot_info_ptr.is_null() {
+                serial_write_str("Linows OS kernel: FATAL - null BootInfo pointer from loader\r\n");
+                qemu_exit(EXIT_FAILURE);
+            }
+
+            let boot_info = &*boot_info_ptr;
+            if boot_info.magic != BOOT_INFO_MAGIC {
+                serial_write_str(
+                    "Linows OS kernel: FATAL - BootInfo magic mismatch (loader/kernel ABI drift?)\r\n",
+                );
+                qemu_exit(EXIT_FAILURE);
+            }
+
+            serial_write_str("Linows OS kernel: entry reached, BootInfo verified\r\n");
+            serial_write_str("Linows OS kernel: memory map has ");
+            serial_write_u64(boot_info.memory_map_len() as u64);
+            serial_write_str(" entries (descriptor size ");
+            serial_write_u64(boot_info.memory_map_descriptor_size);
+            serial_write_str(" bytes)\r\n");
+            serial_write_str("Linows OS kernel: boot OK\r\n");
+
+            qemu_exit(EXIT_SUCCESS);
         }
-
-        serial_write_str("Linows OS kernel: entry reached, BootInfo verified\r\n");
-        serial_write_str("Linows OS kernel: memory map has ");
-        serial_write_u64(boot_info.memory_map_len() as u64);
-        serial_write_str(" entries (descriptor size ");
-        serial_write_u64(boot_info.memory_map_descriptor_size);
-        serial_write_str(" bytes)\r\n");
-        serial_write_str("Linows OS kernel: boot OK\r\n");
-
-        qemu_exit(EXIT_SUCCESS);
     }
 }
 

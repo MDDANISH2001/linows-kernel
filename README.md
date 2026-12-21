@@ -9,18 +9,28 @@ pipeline**, by explicit project decision — see
 
 ## Status
 
-**M1 complete: first real UEFI-to-kernel handoff.** A minimal UEFI loader (`boot`) locates and
-loads a separately compiled kernel ELF image (`kernel`) from the boot volume, builds a
-boot-information structure, exits UEFI boot services, and transfers control to the kernel's own
-entry point. The kernel initializes serial output and reports a successful boot — verified
-repeatedly under QEMU + OVMF. See
+**M2 complete: kernel-owned GDT/IDT with CPU exception handling.** Building on M1's UEFI-to-kernel
+handoff (a minimal UEFI loader, `boot`, locates and loads a separately compiled kernel ELF image,
+`kernel`, from the boot volume, builds a boot-information structure, exits UEFI boot services, and
+transfers control to the kernel's own entry point), the kernel now installs its own Global
+Descriptor Table, a Task State Segment with a dedicated interrupt-stack for double faults (#DF),
+and an Interrupt Descriptor Table covering all 256 vectors. Every one of the 32 CPU exception
+vectors is handled: an exception produces a full diagnostic over serial (vector, mnemonic, error
+code, faulting `rip`/`cs`/`rflags`/`rsp`/`ss`, CR2 for page faults, and every general-purpose
+register) followed by a controlled QEMU exit, instead of falling through to firmware's own
+exception handler. A default-off `exception-selftest` Cargo feature deliberately triggers a matrix
+of exceptions (`#BP`, `#UD`, `#DE`, `#GP`, `#PF`, `#DF`) and verifies the dispatcher fires the
+vector each case expects; CI runs both this and the normal boot path. See
 [`docs/decisions/0001-uefi-bindings-hand-rolled.md`](docs/decisions/0001-uefi-bindings-hand-rolled.md)
-for the one engineering decision this milestone locked in.
+and
+[`docs/decisions/0002-gdt-idt-design.md`](docs/decisions/0002-gdt-idt-design.md)
+for the engineering decisions these two milestones locked in.
 
-This is **not yet a usable operating system**: there is no GDT/IDT of its own (an unhandled CPU
-exception currently falls through to firmware's own, by-then-stale exception handler), no paging,
-no heap allocator, no scheduler, and no drivers beyond raw serial port I/O. The next milestone is a
-kernel-owned GDT + IDT with real exception handling.
+This is **not yet a usable operating system**: every exception handler is unconditionally fatal
+this milestone (there is nothing yet to resume into), and there is still no paging/page tables of
+its own, no heap allocator, no scheduler, no device-interrupt (PIC/APIC) routing, and no drivers
+beyond raw serial port I/O. The next milestone is paging and/or a minimal scheduler per the roadmap
+below.
 
 ## Scope right now (per customOS roadmap M5)
 
