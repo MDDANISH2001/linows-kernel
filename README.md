@@ -9,7 +9,18 @@ pipeline**, by explicit project decision — see
 
 ## Status
 
-**Pre-implementation.** No kernel code has been written yet.
+**M1 complete: first real UEFI-to-kernel handoff.** A minimal UEFI loader (`boot`) locates and
+loads a separately compiled kernel ELF image (`kernel`) from the boot volume, builds a
+boot-information structure, exits UEFI boot services, and transfers control to the kernel's own
+entry point. The kernel initializes serial output and reports a successful boot — verified
+repeatedly under QEMU + OVMF. See
+[`docs/decisions/0001-uefi-bindings-hand-rolled.md`](docs/decisions/0001-uefi-bindings-hand-rolled.md)
+for the one engineering decision this milestone locked in.
+
+This is **not yet a usable operating system**: there is no GDT/IDT of its own (an unhandled CPU
+exception currently falls through to firmware's own, by-then-stale exception handler), no paging,
+no heap allocator, no scheduler, and no drivers beyond raw serial port I/O. The next milestone is a
+kernel-owned GDT + IDT with real exception handling.
 
 ## Scope right now (per customOS roadmap M5)
 
