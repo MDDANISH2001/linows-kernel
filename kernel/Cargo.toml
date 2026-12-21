@@ -6,15 +6,25 @@ license.workspace = true
 publish = false
 description = """
 Linows OS Track B kernel image proper — a freestanding x86_64 ELF binary, loaded
-and handed off to by the `boot` UEFI loader. First real milestone: reach
-`kernel_main`, receive a valid `BootInfo`, and report success over serial. Explicit
-non-goals this milestone: no paging/page tables of its own (runs under the
-firmware's existing identity-mapped tables), no heap allocator, no scheduler, no
-interrupt/exception handling (IDT), no drivers beyond raw serial port I/O.
+and handed off to by the `boot` UEFI loader. M1: reach `kernel_main`, receive a
+valid `BootInfo`, and report success over serial. M2 adds a kernel-owned GDT
+(with a TSS/IST1 for #DF) and IDT, with all 32 CPU exception vectors handled —
+unconditionally fatal this milestone, reported over serial, then a controlled
+QEMU exit, instead of falling through to firmware's own handler. Explicit
+non-goals still remaining: no paging/page tables of its own (runs under the
+firmware's existing identity-mapped tables), no heap allocator, no scheduler,
+no device-interrupt (PIC/APIC) routing, no drivers beyond raw serial port I/O.
 """
 
 [dependencies]
 boot-info = { path = "../boot-info", version = "0.1.0" }
+
+[features]
+# Default off: deliberately triggers a matrix of CPU exceptions instead of the
+# normal BootInfo-driven success path, to prove the M2 exception dispatcher
+# actually fires the vector each case expects rather than trusting that it
+# compiles — see docs/decisions/0002-gdt-idt-design.md and src/selftest.rs.
+exception-selftest = []
 
 [[bin]]
 name = "kernel"

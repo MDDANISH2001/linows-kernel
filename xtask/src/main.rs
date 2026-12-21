@@ -12,8 +12,13 @@
 //!   smoketest   the original M0 check: build + boot *only* toolchain-smoketest
 //!               (kept working on its own, unchanged, alongside the M1 pipeline
 //!               above — see its own crate doc for why it still exists)
+//!   selftest    M2: build `kernel` with `--features exception-selftest` and boot
+//!               it the same way `qemu` does, so the deliberate exception matrix
+//!               (see kernel/src/selftest.rs) actually runs under QEMU — the
+//!               normal `qemu` path above is unaffected and keeps exercising the
+//!               feature-off success path
 //!
-//! No external arg-parsing crate: five subcommands don't justify the dependency.
+//! No external arg-parsing crate: six subcommands don't justify the dependency.
 
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
@@ -36,6 +41,9 @@ const OVMF_VARS: &str = "/usr/share/OVMF/OVMF_VARS_4M.fd";
 const KERNEL_EXIT_SUCCESS: u32 = 0x20;
 const KERNEL_EXIT_FAILURE: u32 = 0x21;
 const LOADER_EXIT_FAILURE: u32 = 0x22;
+// M2: kernel exited due to an unhandled CPU exception (see kernel/src/idt.rs)
+// — distinct from KERNEL_EXIT_FAILURE so this alone says which happened.
+const KERNEL_EXIT_EXCEPTION: u32 = 0x23;
 const SMOKETEST_EXIT_SUCCESS: u32 = 0x10;
 
 fn main() {
@@ -46,9 +54,10 @@ fn main() {
         "qemu" => run_qemu(false),
         "gdb" => run_qemu(true),
         "smoketest" => run_smoketest(),
+        "selftest" => run_selftest(),
         other => {
             eprintln!(
-                "unknown xtask command: '{other}'\nusage: cargo xtask <check|deny|qemu|gdb|smoketest>"
+                "unknown xtask command: '{other}'\nusage: cargo xtask <check|deny|qemu|gdb|smoketest|selftest>"
             );
             2
         }
@@ -160,6 +169,80 @@ fn run_qemu(wait_for_debugger: bool) -> i32 {
         }
         Some(KERNEL_EXIT_FAILURE) => {
             eprintln!("kernel signaled failure (0x{KERNEL_EXIT_FAILURE:x}) — reached kernel_main, but it failed its own checks");
+            1
+        }
+        Some(KERNEL_EXIT_EXCEPTION) => {
+            eprintln!("kernel signaled an unhandled CPU exception (0x{KERNEL_EXIT_EXCEPTION:x}) — see the EXCEPTION diagnostic in the serial log above");
+            1
+        }
+        Some(LOADER_EXIT_FAILURE) => {
+            eprintln!("boot loader signaled failure (0x{LOADER_EXIT_FAILURE:x}) — never reached the kernel; see the serial log above");
+            1
+        }
+        Some(other) => {
+            eprintln!("unrecognized debug-exit code (0x{other:x})");
+            1
+        }
+        None => {
+            eprintln!(
+                "QEMU exited without a debug-exit signal (raw status {raw}) — crash or host issue"
+            );
+            1
+        }
+    }
+}
+
+/// M2: build `kernel` with `--features exception-selftest` and boot it the
+/// same way `run_qemu` does, so `kernel/src/selftest.rs`'s deliberate
+/// exception matrix actually runs under QEMU+OVMF. Its own dispatcher path
+/// reuses the normal success/failure codes (0x20 all cases passed, 0x21 one
+/// or more mismatched) rather than the production exception path's 0x23 —
+/// see that module's doc comment for why that is unambiguous in practice.
+fn run_selftest() -> i32 {
+    for step in [
+        &["build", "--package", BOOT_BIN, "--target", UEFI_TARGET][..],
+        &[
+            "build",
+            "--package",
+            KERNEL_BIN,
+            "--target",
+            KERNEL_TARGET,
+            "--features",
+            "exception-selftest",
+        ][..],
+    ] {
+        let c = cargo(step);
+        if c != 0 {
+            return c;
+        }
+    }
+
+    let repo_root = workspace_root();
+    let boot_efi = repo_root.join(format!("target/{UEFI_TARGET}/debug/{BOOT_BIN}.efi"));
+    let kernel_elf = repo_root.join(format!("target/{KERNEL_TARGET}/debug/{KERNEL_BIN}"));
+    let esp_img = repo_root.join("target/esp-selftest.img");
+
+    if let Err(e) = build_esp_image(&boot_efi, Some(&kernel_elf), &esp_img) {
+        eprintln!("failed to build ESP image: {e}");
+        return 1;
+    }
+
+    let raw = match boot_qemu(&esp_img, false, &boot_efi) {
+        Ok(raw) => raw,
+        Err(code) => return code,
+    };
+
+    match decode_exit(raw) {
+        Some(KERNEL_EXIT_SUCCESS) => {
+            eprintln!("exception self-test matrix: all cases passed (0x{KERNEL_EXIT_SUCCESS:x})");
+            0
+        }
+        Some(KERNEL_EXIT_FAILURE) => {
+            eprintln!("exception self-test matrix: one or more cases failed (0x{KERNEL_EXIT_FAILURE:x}) — see the per-case PASS/FAIL lines in the serial log above");
+            1
+        }
+        Some(KERNEL_EXIT_EXCEPTION) => {
+            eprintln!("exception self-test matrix: an unhandled exception escaped the test harness (0x{KERNEL_EXIT_EXCEPTION:x}) — see the serial log above");
             1
         }
         Some(LOADER_EXIT_FAILURE) => {

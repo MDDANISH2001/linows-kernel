@@ -29,6 +29,9 @@ jobs:
       - name: Boot toolchain smoke test under QEMU (headless)
         run: cargo xtask qemu
 
+      - name: Boot CPU exception self-test matrix under QEMU (headless)
+        run: cargo xtask selftest
+
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
 
